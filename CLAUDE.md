@@ -11,7 +11,9 @@
 ```
 src/
   rollershutter.py         # Main application - single Rollershutter class (~273 lines)
-  health_check.py          # Docker health check (instantiates Rollershutter, checks sigduino)
+  health_check.py          # Docker health check, read-only (FHEM knows sigduino, broker reachable)
+tests/
+  test_health_check.py     # Health check never publishes; exit codes
   requirements.txt         # Python deps: paho-mqtt, fhem, RPi.GPIO
 doc/
   example_configurations/  # Docker Compose, Home Assistant, OpenHAB configs
@@ -59,7 +61,7 @@ mosquitto_sub -h <host> -t rollershutter/Test1/percentage
 
 **Docker Compose** runs two services: the `schanz-rolladen-mqtt` container (this project) and a `fhem` container (ghcr.io/fhem/fhem-docker). The FHEM container needs privileged mode and access to `/dev/ttyUSB0`. The rollershutter service waits for FHEM to be healthy before starting (`depends_on: condition: service_healthy`).
 
-There is no formal test suite. The only test file is `doc/experiments/testing/test_connection_fhem.py` (manual FHEM connectivity check).
+Tests: `python -m pytest tests/test_health_check.py` (needs only `pytest`; FHEM is faked). `doc/experiments/testing/test_connection_fhem.py` is a manual FHEM connectivity check.
 
 ## Configuration
 
@@ -101,7 +103,7 @@ Convention: 0% = fully open, 100% = fully closed.
 - **RF commands**: Protocol 46 tristate encoding via SIGNALduino - open: `P46#111010101110001010#R10` (data: EAE28), close: `P46#111010101110001000#R10` (data: EAE20).
 - **Stop mechanism**: Sends the opposite direction command to halt movement (close to stop opening, open to stop closing).
 - **Core loop**: `_core_loop()` runs an infinite loop calling `mqtt.Client.loop()` with a 10ms sampling rate (`_samplingrate = 0.01`), then recalculates position. Note: the inline comment on line 209 incorrectly says "100ms" but the actual value is 10ms.
-- **Health check**: `health_check.py` instantiates a full `Rollershutter` object (connecting to both FHEM and MQTT), then calls `_check_connection_sigduino_fhem()` to verify the sigduino device exists in FHEM. Returns exit code 0 on success, 1 on failure.
+- **Health check**: `health_check.py` only reads. It asks FHEM for the readings of `sigduino` and opens a plain TCP connection to the MQTT broker, without an MQTT session. Exit code 0 on success, 1 on failure. It must never publish or build a `Rollershutter` object: it runs every 30 s, and the old version announced `stopped` / 0 % on every run, so subscribers flipped between the real position and 0.
 - **Relais mode**: Alternative to FHEM/RF - simulates physical button presses via GPIO relay. Press duration is 0.5 seconds (`_sw_press_duration`). Note: the inline comment on line 40 incorrectly says "1 second" but the actual value is 0.5s.
 
 ## Code Conventions
@@ -138,7 +140,7 @@ GitHub Actions workflow (`.github/workflows/docker.yml`):
 - **Env vars `UseFhem` and `UseRelais` ignored at runtime**: Line 271 passes `UseFhem=True, UseRelais=False` directly, ignoring the parsed env vars `vUSEFHEM` and `vUSERELAIS`
 - **GPIO pin mapping inconsistency**: Code uses BCM 23 = Up, BCM 24 = Down; but `doc/experiments/usb/README.md` documents BCM 23 = Down, BCM 24 = Up (reversed)
 - **Comment/code mismatches**: `_sw_press_duration = .5` has comment "1 second" (line 40); `_samplingrate = 0.01` has comment "100ms" (line 209)
-- **No unit tests or integration tests**
+- **No unit tests for `rollershutter.py`** (only the health check is covered)
 - **Docker Compose** example uses old format `version: '2.3'`
 
 ## Hardware Requirements
